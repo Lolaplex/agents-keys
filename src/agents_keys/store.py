@@ -8,12 +8,14 @@ from pathlib import Path
 from nacl.signing import SigningKey
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
+_WS_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_WS_SLUG = re.compile(r"^ws-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 _SIG_B64URL = re.compile(r"^[A-Za-z0-9_-]{86}$")
 
 
 def slug_ok(slug: str) -> bool:
-    return bool(_SLUG.match(slug))
+    return bool(_SLUG.match(slug) or _WS_SLUG.fullmatch(slug))
 
 
 def _host_dir_fallback() -> Path:
@@ -33,10 +35,27 @@ def keys_dir() -> Path:
         return _host_dir_fallback() / "keys"
 
 
-def key_path(slug: str) -> Path:
+def _keys_dir_for_host(host_dir=None) -> Path:
+    if host_dir is None:
+        return keys_dir()
+    return Path(host_dir).expanduser() / "keys"
+
+
+def key_path(slug: str, host_dir=None) -> Path:
     if not slug_ok(slug):
         raise ValueError("slug must be lowercase [a-z0-9._-], start with a letter or digit")
-    return keys_dir() / f"{slug}.ed25519"
+    return _keys_dir_for_host(host_dir) / f"{slug}.ed25519"
+
+
+def ws_key_slug(ws_id: str) -> str:
+    """Workspace key slug for a strict workspace id (alnum start, then alnum/_/-)."""
+    if not isinstance(ws_id, str) or not _WS_ID.fullmatch(ws_id):
+        raise ValueError(f"invalid workspace id: {ws_id!r}")
+    return f"ws-{ws_id}"
+
+
+def _ws_key_path(ws_id: str, host_dir=None) -> Path:
+    return _keys_dir_for_host(host_dir) / f"{ws_key_slug(ws_id)}.ed25519"
 
 
 def _b58_encode(data: bytes) -> str:
@@ -162,8 +181,8 @@ def sign_b64url(key: SigningKey, data: bytes) -> str:
     return base64.urlsafe_b64encode(key.sign(data).signature).decode("ascii").rstrip("=")
 
 
-def load(slug: str) -> tuple[SigningKey, str, Path]:
-    path = key_path(slug)
+def load(slug: str, host_dir=None) -> tuple[SigningKey, str, Path]:
+    path = key_path(slug, host_dir=host_dir)
     if not path.is_file():
         raise FileNotFoundError(f"missing {path}")
     key = signing_key_from_file(path)
@@ -174,16 +193,49 @@ def sodium_secret_bytes(key: SigningKey) -> bytes:
     return key.encode() + key.verify_key.encode()
 
 
-def mint(slug: str) -> dict[str, str]:
-    path = key_path(slug)
+def _mint_key_at_path(path: Path) -> SigningKey:
     directory = path.parent
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if path.is_file():
-        raise FileExistsError(f"key already exists: {path}")
     key = SigningKey.generate()
-    path.write_bytes(sodium_secret_bytes(key))
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        raise FileExistsError(f"key already exists: {path}") from None
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(sodium_secret_bytes(key))
     try:
         os.chmod(path, 0o600)
     except OSError:
         pass
+    return key
+
+
+def mint(slug: str, host_dir=None) -> dict[str, str]:
+    path = key_path(slug, host_dir=host_dir)
+    key = _mint_key_at_path(path)
     return {"slug": slug, "path": str(path), "did": did_key_from_signing_key(key)}
+
+
+def ensure_ws_key(ws_id: str, *, host_dir=None) -> str:
+    """Ensure the host-local workspace signing key exists; return its did:key."""
+    path = _ws_key_path(ws_id, host_dir)
+    try:
+        key = _mint_key_at_path(path)
+    except FileExistsError:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        key = signing_key_from_file(path)
+    return did_key_from_signing_key(key)
+
+
+def ws_key_did(ws_id: str, *, host_dir=None) -> str | None:
+    """Return the existing workspace key did:key without minting it."""
+    path = _ws_key_path(ws_id, host_dir)
+    if not path.is_file():
+        return None
+    return did_from_path(path)

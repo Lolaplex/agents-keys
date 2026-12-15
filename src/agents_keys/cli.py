@@ -11,7 +11,7 @@ from .pins import PinMismatchError
 from .prove import fetch_challenge
 from .resolve import resolve_locator
 from .ssh import import_key_file, ssh_ed25519_pubkey_line
-from .store import did_from_path, key_path, load, mint, sign_b64url, sign_hex
+from .store import did_from_path, ensure_ws_key, key_path, load, mint, sign_b64url, sign_hex
 
 
 _SIG_TOKEN = re.compile(r"[A-Za-z0-9_-]{86}")
@@ -43,6 +43,24 @@ def help_json() -> dict:
                 "description": "Print did:key; mint <host>/keys/<slug>.ed25519 on first call.",
                 "side_effects": "mutating",
                 "effects": ["writes <host>/keys/<slug>.ed25519 if missing"],
+            },
+            "ws-ensure": {
+                "usage": "agents-keys ws-ensure <ws_id>",
+                "description": "Print the workspace signing did:key; mint <host>/keys/ws-<ws_id>.ed25519 on first call.",
+                "side_effects": "mutating",
+                "effects": ["writes <host>/keys/ws-<ws_id>.ed25519 if missing"],
+            },
+            "grant-sign": {
+                "usage": "agents-keys grant-sign <issuer_slug> --ws <ws_id> --device <issuer_device_id> --subject <did|*> [--role host|guest|member] [--ttl 3600]",
+                "description": "Sign one canonical ws-grant-ed25519/1 document with a host-custody key.",
+                "side_effects": "read-only",
+                "effects": [],
+            },
+            "grant-verify": {
+                "usage": "agents-keys grant-verify <grant_json_or_-> [--ws <ws_id>] [--subject <did>] [--trusted <did> ...]",
+                "description": "Verify a ws-grant-ed25519/1 document fail-closed and print the verified canonical JSON.",
+                "side_effects": "read-only",
+                "effects": [],
             },
             "import": {
                 "usage": "agents-keys import <slug> <path>",
@@ -93,7 +111,7 @@ def help_json() -> dict:
                 "effects": ["network fetch", "writes <host>/keys/known-dids.jsonl"],
             },
         },
-        "flags": ["--help-json", "--stdin", "--b64url"],
+        "flags": ["--help-json", "--stdin", "--b64url", "--ws", "--device", "--subject", "--role", "--ttl", "--trusted"],
         "env": ["AGENTS_KEYS_DIR", "AGENTS_KNOWN_DIDS_FILE", "AGENTS_USERS_FILE"],
     }
 
@@ -126,6 +144,20 @@ def build_parser() -> argparse.ArgumentParser:
     ver_p.add_argument("--stdin", action="store_true", help="read the message from stdin")
     ens_p = sub.add_parser("ensure", help="Print did:key, minting the key once if missing")
     ens_p.add_argument("slug")
+    ws_p = sub.add_parser("ws-ensure", help="Print workspace did:key, minting the key once if missing")
+    ws_p.add_argument("ws_id")
+    grant_sign_p = sub.add_parser("grant-sign", help="Sign a workspace grant")
+    grant_sign_p.add_argument("issuer_slug")
+    grant_sign_p.add_argument("--ws", required=True, help="workspace id")
+    grant_sign_p.add_argument("--device", required=True, help="issuer device id")
+    grant_sign_p.add_argument("--subject", required=True, help="subject did:key or '*'")
+    grant_sign_p.add_argument("--role", default="member", choices=("host", "guest", "member"))
+    grant_sign_p.add_argument("--ttl", type=int, default=3600, help="seconds until expiry")
+    grant_verify_p = sub.add_parser("grant-verify", help="Verify a workspace grant")
+    grant_verify_p.add_argument("grant_json", help="grant JSON, or '-' to read stdin")
+    grant_verify_p.add_argument("--ws", help="expected workspace id")
+    grant_verify_p.add_argument("--subject", help="expected subject did:key")
+    grant_verify_p.add_argument("--trusted", nargs="+", help="trusted issuer did:key values")
     prove_p = sub.add_parser("prove", help="Board challenge + signature JSON")
     prove_p.add_argument("slug")
     prove_p.add_argument("board_url")
@@ -204,6 +236,39 @@ def main(argv: list[str] | None = None) -> int:
                 _key, did, _path = load(args.slug)
                 out = {"did": did}
             print(out["did"])
+            return 0
+        if args.command == "ws-ensure":
+            print(ensure_ws_key(args.ws_id))
+            return 0
+        if args.command == "grant-sign":
+            from agents_wire.canon import canonical_json_text
+
+            from .grants import mint_ws_grant
+
+            grant = mint_ws_grant(
+                args.issuer_slug,
+                ws_id=args.ws,
+                issuer_device_id=args.device,
+                subject_did=args.subject,
+                role=args.role,
+                ttl_seconds=args.ttl,
+            )
+            print(canonical_json_text(grant))
+            return 0
+        if args.command == "grant-verify":
+            from agents_wire.canon import canonical_json_text, strict_json_loads
+
+            from .grants import verify_ws_grant_doc
+
+            raw = sys.stdin.read() if args.grant_json == "-" else args.grant_json
+            grant = strict_json_loads(raw)
+            verified = verify_ws_grant_doc(
+                grant,
+                expected_ws_id=args.ws,
+                expected_subject_did=args.subject,
+                trusted_issuers=args.trusted,
+            )
+            print(canonical_json_text(verified))
             return 0
         if args.command == "sign":
             key, _did, _path = load(args.slug)

@@ -699,7 +699,7 @@ def test_bind_did_interoperates_with_traces_and_workspace_members(tmp_path, monk
 
     # agents_workspace.members.migrate_members accepts the user record
     rows = migrate_members(ws)
-    assert rows == [{"id": uid, "role": "owner", "did": "did:key:zDEF"}]
+    assert rows == [{"id": uid, "role": "owner", "user_id": uid, "did": "did:key:zDEF"}]
 
 
 def test_store_and_pins_standalone_fallback(tmp_path, monkeypatch):
