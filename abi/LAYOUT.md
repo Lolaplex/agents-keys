@@ -4,6 +4,8 @@ Directory: `AGENTS_KEYS_DIR` or `~/.agents/keys`. Mode `0700` on create.
 
 File: `<slug>.ed25519`. Slug matches `^[a-z0-9][a-z0-9._-]{0,47}$`. Mode `0600` after mint.
 
+Workspace signing key file: `ws-<ws_id>.ed25519`. Workspace ids match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` (no dots or path separators). Same 64-byte secret format, mode `0600`, host-local only.
+
 ## Bytes
 
 `mint` writes 64 bytes: libsodium secret key, seed (32) concatenated with the public key (32). Readers also accept a 32-byte seed, or hex of either form.

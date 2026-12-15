@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.mailmap` maps legacy `Klix`/`Felix Kempf` author names to `Klix927` (no history rewrite; display only).
 
 ### Added
+- Workspace signing key custody: `ws-ensure <ws_id>` plus Python `ws_key_slug`/`ensure_ws_key`/`ws_key_did` manage host-local `<host>/keys/ws-<ws_id>.ed25519` secrets (mode 0600, never synced) with strict workspace-id validation.
+- Signed workspace grants: Python `mint_ws_grant`/`verify_ws_grant_doc` and CLI `grant-sign`/`grant-verify` mint and fail-closed verify `ws-grant-ed25519/1` documents through `agents-wire`, including wildcard invite subjects, issuer trust, workspace/subject binding, expiry, revocation, and role constraints.
 - `verify <did> <message> <sig>` subcommand: verifies a base64url Ed25519 signature against a `did:key:z` without needing the secret key — lets stdlib-only tools (agents-relay presence) validate signed documents by shelling out.
 - Host-scoped resolution via agents-workspace: keys dir `<host>/keys` (`AGENTS_KEYS_DIR` override stays), known-dids `<host>/keys/known-dids.jsonl` (`AGENTS_KNOWN_DIDS_FILE`; `AGENTS_KNOWN_DIDS` deprecated alias). New `users.py` owns `<host>/users.json` (`AGENTS_USERS_FILE`; `AGENTS_IDENTITY_PATH` deprecated alias) with one-time `identity.json` migration and `bind_did`/`lookup_did`. Update-check cache under `<host>/cache/updates/`. Legacy `~/.agents/known-dids.jsonl` is read once when the new file is missing.
 
